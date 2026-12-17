@@ -1,0 +1,58 @@
+name: Livro de Ponto Android V07
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: livro-ponto-v07
+  cancel-in-progress: false
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Localizar e extrair projeto
+        run: |
+          set -eu
+          if [ ! -f app/build.gradle ]; then
+            arquivo=$(find . -iname '*V07*.zip' -print -quit)
+            test -n "$arquivo" || { echo "Envie o ZIP V07 na raiz do repositorio"; exit 1; }
+            unzip -oq "$arquivo"
+          fi
+          test -f settings.gradle
+          test -f app/src/main/AndroidManifest.xml
+          node teste.cjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Preparar Android
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0"
+      - name: Compilar e verificar APK
+        env:
+          CHAVE: ${{ secrets.PONTO_KEYSTORE }}
+          PONTO_PASSWORD: ${{ secrets.PONTO_PASSWORD }}
+        run: |
+          set -eu
+          if [ -n "$CHAVE" ] && [ -n "$PONTO_PASSWORD" ]; then
+            export PONTO_STORE="$RUNNER_TEMP/ponto.jks"
+            printf '%s' "$CHAVE" | base64 -d > "$PONTO_STORE"
+            gradle --no-daemon --stacktrace :app:assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk LivroPonto-V07.apk
+          elif [ -z "$CHAVE" ] && [ -z "$PONTO_PASSWORD" ]; then
+            gradle --no-daemon --stacktrace :app:assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk LivroPonto-V07-teste.apk
+          else
+            echo "Configure os dois segredos de assinatura."
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify LivroPonto*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LivroPonto-Android-V07
+          path: LivroPonto*.apk
+          if-no-files-found: error
